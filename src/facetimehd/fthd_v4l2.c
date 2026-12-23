@@ -8,6 +8,7 @@
  */
 
 #include <linux/kernel.h>
+#include <linux/gcd.h>
 #include <linux/math64.h>
 #include <linux/spinlock.h>
 #include <linux/version.h>
@@ -834,7 +835,7 @@ static const struct vb2_ops vb2_queue_ops = {
 	.start_streaming        = fthd_start_streaming,
 	.stop_streaming         = fthd_stop_streaming,
 	.buf_queue              = fthd_buffer_queue,
-#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 0, 0)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 0, 0) && !defined(FTHD_NO_VB2_WAIT_OPS)
 	.wait_prepare           = vb2_ops_wait_prepare,
 	.wait_finish            = vb2_ops_wait_finish,
 #endif
@@ -1087,14 +1088,26 @@ static int fthd_v4l2_ioctl_g_parm(struct file *filp, void *priv,
 		struct v4l2_streamparm *parm)
 {
 	struct fthd_private *dev_priv = video_drvdata(filp);
+	u32 rate = READ_ONCE(dev_priv->frame_rate);
+	u32 div = gcd(rate, FTHD_FRAME_RATE_SCALE);
 
 	if (parm->type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
 		return -EINVAL;
 
 	parm->parm.capture.readbuffers = FTHD_BUFFERS;
 	parm->parm.capture.capability = V4L2_CAP_TIMEPERFRAME;
-	parm->parm.capture.timeperframe.numerator = FTHD_FRAME_RATE_SCALE;
-	parm->parm.capture.timeperframe.denominator = READ_ONCE(dev_priv->frame_rate);
+	/*
+	 * S_PARM returns this too, and PipeWire's V4L2 source takes the stream
+	 * rate from it, so report the interval the sensor is set to. A value
+	 * that disagreed with the delivered rate (25 fps from frametime/1000
+	 * against a real 30 fps) made pipewiresrc compute negative frame
+	 * durations and freeze. Keep the fraction reduced as well: PipeWire
+	 * without the fixes in 1.4.10 (1.4.2, for one) gets pipewiresrc's
+	 * clock and latency wrong on 256/7680 instead of 1/30, and capture
+	 * stalls (#358).
+	 */
+	parm->parm.capture.timeperframe.numerator = FTHD_FRAME_RATE_SCALE / div;
+	parm->parm.capture.timeperframe.denominator = rate / div;
 	return 0;
 }
 
@@ -1314,6 +1327,8 @@ static int fthd_v4l2_ioctl_enum_frameintervals(struct file *filp, void *priv,
 	struct fthd_private *dev_priv = video_drvdata(filp);
 	unsigned int max_w = dev_priv->sensor_width  ? : FTHD_MAX_WIDTH;
 	unsigned int max_h = dev_priv->sensor_height ? : FTHD_MAX_HEIGHT;
+	u32 min_div = gcd(FTHD_FRAME_RATE_MAX, FTHD_FRAME_RATE_SCALE);
+	u32 max_div = gcd(FTHD_FRAME_RATE_MIN, FTHD_FRAME_RATE_SCALE);
 
 	pr_debug("%s\n", __func__);
 
@@ -1333,12 +1348,12 @@ static int fthd_v4l2_ioctl_enum_frameintervals(struct file *filp, void *priv,
 		return -EINVAL;
 
 	/* Continuous over the range S_PARM accepts: FTHD_FRAME_RATE_MAX down
-	 * to FTHD_FRAME_RATE_MIN. */
+	 * to FTHD_FRAME_RATE_MIN, reported as reduced fractions. */
 	interval->type = V4L2_FRMIVAL_TYPE_CONTINUOUS;
-	interval->stepwise.min.numerator = FTHD_FRAME_RATE_SCALE;
-	interval->stepwise.min.denominator = FTHD_FRAME_RATE_MAX;
-	interval->stepwise.max.numerator = FTHD_FRAME_RATE_SCALE;
-	interval->stepwise.max.denominator = FTHD_FRAME_RATE_MIN;
+	interval->stepwise.min.numerator = FTHD_FRAME_RATE_SCALE / min_div;
+	interval->stepwise.min.denominator = FTHD_FRAME_RATE_MAX / min_div;
+	interval->stepwise.max.numerator = FTHD_FRAME_RATE_SCALE / max_div;
+	interval->stepwise.max.denominator = FTHD_FRAME_RATE_MIN / max_div;
 	interval->stepwise.step.numerator = 1;
 	interval->stepwise.step.denominator = 1;
 

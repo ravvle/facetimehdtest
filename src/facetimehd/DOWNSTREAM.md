@@ -1,7 +1,7 @@
 # How this driver differs from upstream
 
 This directory is a fork of [`patjak/facetimehd`](https://github.com/patjak/facetimehd).
-This file lists what it does that upstream `master` (`6dc8cd8`, 2026-10-14)
+This file lists what it does that upstream `master` (`4159eef`, 2026-11-20)
 does not, and why. Delete an entry once upstream has it.
 
 Hardware results are from a MacBookAir7,2 with firmware 1.43.0 unless stated;
@@ -14,13 +14,19 @@ Hardware results are from a MacBookAir7,2 with firmware 1.43.0 unless stated;
 - Controls replayed at `STREAMON`.
 - An aspect-correct, centred default crop.
 - Odd-width-at-odd-offset crops refused.
-- Stepwise frame sizes with an 8-pixel step.
+- Stepwise frame sizes with an 8-pixel step. (Upstream `745b36c` additionally
+  advertises the native size as discrete at index 0 and moves stepwise to index
+  1; this fork stays stepwise-only at index 0 because the V4L2 spec requires
+  `index == 0` for stepwise/continuous and `v4l2-compliance` rejects index 1.)
 - YVYU withdrawn.
 - Up to eight buffers within 16 MiB, and `VIDIOC_CREATE_BUFS` accounted
   against the same limits.
 - A 200 ms AE settle.
 - `S_PARM` through the AE frame-rate window (2–30 fps, refused while
-  streaming), and `V4L2_CID_EXPOSURE_AUTO_PRIORITY`.
+  streaming), `V4L2_CID_EXPOSURE_AUTO_PRIORITY`, and reduced-fraction frame
+  intervals in `G_PARM`/`S_PARM` (e.g. `1/30` instead of `256/7680` for
+  PipeWire < 1.4.10 compatibility).
+- Probe succeeds when debugfs is disabled (`CONFIG_DEBUG_FS=n`).
 - Buffers returned when channel start fails.
 - Scatterlists walked with `for_each_sg()`, and buffers that start inside a
   page (PipeWire's USERPTR memfds) mapped with the in-page offset added to the
@@ -107,7 +113,8 @@ Half the frame comes out blank, with no IOMMU fault.
 `S_PARM` programs the ISP's AE frame-rate window and `exposure_dynamic_framerate`
 (`V4L2_CID_EXPOSURE_AUTO_PRIORITY`) lets its minimum fall to 5 fps, as upstream
 does. The one difference: `ENUM_FRAMEINTERVALS` reports the continuous 2–30 fps
-range `S_PARM` accepts, where upstream reports only 1/30.
+range `S_PARM` accepts as reduced fractions (`1/30`..`1/2`), where upstream
+reports only 1/30.
 
 ## Cropping
 
@@ -212,6 +219,10 @@ replayed.
 
 - Kernels before 5.15 are not supported. Operation tables are `const` and wire
   structs are `__packed`.
+- `vb2_ops.wait_prepare`/`wait_finish` presence is detected from
+  `include/media/videobuf2-core.h` in `Makefile` (`FTHD_NO_VB2_WAIT_OPS`) so
+  distro kernels that backported the 7.0 removal (such as AlmaLinux/RHEL 10.3's
+  6.12) build cleanly alongside pre-7.0 kernels.
 - DDR/PLL bring-up and `FWMSG` are `dev_dbg`, because runtime PM repeats them
   on every resume. Probe logs one `dev_info` line. Failures are `dev_err`.
 - CI builds with GCC, strict Clang and Sparse on Ubuntu 22.04/24.04/26.04,
