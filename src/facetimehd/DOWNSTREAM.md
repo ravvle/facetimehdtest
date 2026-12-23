@@ -223,6 +223,9 @@ replayed.
   `include/media/videobuf2-core.h` in `Makefile` (`FTHD_NO_VB2_WAIT_OPS`) so
   distro kernels that backported the 7.0 removal (such as AlmaLinux/RHEL 10.3's
   6.12) build cleanly alongside pre-7.0 kernels.
+- `dkms.conf` drops the deprecated `CLEAN` and `MODULES_CONF`
+  (`blacklist bdc_pci`, removed from the kernel in 5.12) directives that
+  trigger DKMS 3 warnings.
 - DDR/PLL bring-up and `FWMSG` are `dev_dbg`, because runtime PM repeats them
   on every resume. Probe logs one `dev_info` line. Failures are `dev_err`.
 - CI builds with GCC, strict Clang and Sparse on Ubuntu 22.04/24.04/26.04,
